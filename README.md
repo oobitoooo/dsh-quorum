@@ -135,6 +135,49 @@ quorum_panel(action="stop")    → 关闭
             └─ 没有就起一个独立面板进程，再开浏览器
 ```
 
+`tools\start-panel.cmd` 是「带模型配置的版本」：把 provider / 模型 id / 轮次 / 超时都写成环境变量
+（见下一节），双击即起、不依赖 DSH 是否开着，端口固定 7845。
+
+### 接本地模型（Ollama / vLLM）
+
+面板和插件都能直接指向任意 OpenAI 兼容端点，本地推理不用改代码：
+
+```bash
+# 独立面板：环境变量
+set DSH_QUORUM_PROVIDER=http
+set DSH_QUORUM_BASE_URL=http://127.0.0.1:11434/v1
+set DSH_QUORUM_MODEL=qwen3.5-9b:latest
+set DSH_QUORUM_CRITIC_MODEL=glm-4.7-flash:q4_K_M
+set DSH_QUORUM_REASONING_EFFORT=none
+set DSH_QUORUM_MAX_ROUNDS=2
+set DSH_QUORUM_TIMEOUT_MS=240000
+node bin/panel.mjs --port 7845
+```
+
+```yaml
+# DSH 内：profile 的 cordis.patch.yml
+- id: dsh-quorum
+  name: dsh-quorum
+  config:
+    provider: http
+    baseUrl: http://127.0.0.1:11434/v1
+    model: qwen3.5-9b:latest
+    criticProvider: http
+    criticModel: glm-4.7-flash:q4_K_M
+    maxRounds: 2
+    timeoutMs: 240000
+    reasoningEffort: none
+```
+
+**`reasoningEffort: none` 不是可选项，是本地思考模型的必需品。** Ollama 上的 qwen3.5 / glm 系
+默认先吐一大段思维链，`message.content` 留空、思维链放在 `message.reasoning`，
+于是每一席都抛「上游返回空内容」、整轮评审直接失败。透传 `reasoning_effort: none` 关掉思考后：
+同一问法 **47s / content 空 → 0.3s / 正常答**，一场 1 轮评审从「失败」变成 **14.5s 出中文结论**。
+（`extractText` 也留了 `reasoning_content / reasoning / thinking` 的回退，避免预算不足时整轮报错。）
+
+`criticModel` 配了别的模型才算「独立评审」，LLM 评分权重拿满 0.6；不配就是自己评自己，
+权重自动降到 0.4，并在报告元数据里写明。
+
 - 独立模式不依赖 DSH 是否在运行；人设、翻译、运行记录与插件共用同一份 `$DSH_HOME/quorum/personas.json`
 - 想换个图标/名字：复制那个 `.cmd` 改文件名即可；右键→发送到→桌面快捷方式可以换成 `.lnk` 并自选图标
 - 只起服务不开浏览器：`node bin/panel.mjs --no-open`
