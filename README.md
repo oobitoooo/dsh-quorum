@@ -83,7 +83,18 @@ w' = project(w · factor → 单纯形, 下限 8%, 上限 60%)
 | `quorum_rules` | 打印席位职责、评分口径、权重与熔断规则 |
 | `quorum_score` | 对一段发言做确定性评分（零模型，调提示词时对齐口径） |
 | `quorum_status` | 本会话最近几次运行的轮次 / 终止原因 / 最终权重 |
-| `quorum_panel` | 本机控制面板（127.0.0.1）：改席位人设、开评审、看逐轮过程并翻译、看摘要 |
+| `quorum_panel` | 本机控制面板（127.0.0.1）：改席位人设、开评审、看逐轮过程并翻译、看摘要、查运行日志（`/logs`） |
+
+### 什么时候过内阁
+
+内阁是重武器：一场最多 3 席 × 3 轮，输入 token 上万。调用判据写进了 `quorum_debate` 的工具描述，
+宿主模型会据此自己决定要不要开：
+
+- **该过**：方案取舍、架构选型、「这件事要不要做」、人日/预算估算、有争议的设计决策。
+- **不该过**：事实问答、单步操作、查文档、改一个参数、闲聊。
+- **一句话判据**：两句话内能自己给出结论、且判错的代价很小 → 直接答，不要开会。
+
+宿主若拿不准，可以只调 `quorum_score`（零模型、单次调用）先做成本预检，再决定要不要开整场。
 
 ## 控制面板
 
@@ -102,7 +113,21 @@ quorum_panel(action="stop")    → 关闭
 - **辩论过程**：点运行记录 → 逐轮逐席看原文、评分、未解决阻断
 - **过程翻译**：把整段流程翻成英文/中文。有真实模型时逐轮翻译（保留 P0/P1、数字、席位名）；
   没配模型（mock）时回退**术语表替换**并在结果顶部明确写"不是机器翻译"——不拿半成品冒充译文
+- **运行日志**（`/logs`，头部链接直达）：结构化事件流，按项目 / 事件类型 / runId / 级别过滤，
+  只勾"只看错误"就能定位 `agent/failed`、`critic/fallback`、`egress-dropped`；3 秒自动刷新
 - 页面每 5 秒自动刷新
+
+### 日志与项目识别
+
+- 事件写 `$DSH_HOME/quorum/logs/events.jsonl`（一行一条，超 1.5MB 保留后 60%）。
+  读接口 `GET /api/logs` 要带 `x-quorum-token`（日志里有需求原文和项目路径）。
+- 记录的事件：`run/start`、`round/statements`、`round/end`、`run/end`、`agent/failed`、
+  `critic/fallback`、`chairman/*`、`transcript/persist-failed`。每条带 `at / project / runId / level`。
+- **项目识别**：按 `args.project` → 宿主 cwd → `DSH_WORKSPACE` → 进程 cwd 的顺序取起点，
+  向上找 `.git` / `package.json` / `pyproject.toml` / `go.mod` 等标记；名称取 `package.json` 的 `name`，
+  分支直接读 `.git/HEAD`（不起 git 子进程）。结果写进报告元数据、每条日志，以及席位的 system prompt
+  （"这是接手项目，已有包袱要算进成本"）。
+- 面板用 `Host` 白名单（只认 `127.0.0.1:<port>` / `localhost:<port>`）挡 DNS rebinding。
 
 ### 团队预设
 
@@ -246,7 +271,9 @@ lib/
   weights.js      Hedge 调权、单纯形投影、token 配额
   breaker.js      熔断判定与原因表
   report.js       唯一的出口产物（结构化字段生成，长度硬上限）
-  panel.js        本机控制面板（127.0.0.1 单页 + token，零依赖）
+  panel.js        本机控制面板（127.0.0.1 单页 + token + Host 白名单，零依赖）+ `/logs` 日志页
+  project.js      会话项目识别（向上找项目根、读 package.json / .git/HEAD，带缓存）
+  logstore.js     事件日志（JSONL 追加、尾部读取、按项目/run/级别过滤、自动轮转）
   translate.js    辩论过程翻译（真实模型 / 术语表回退）
   standalone.js   独立面板进程（桌面快捷方式用，不依赖 DSH 宿主）
   config.js       默认值与归一化（错配置夹到安全区间并记 warning）
