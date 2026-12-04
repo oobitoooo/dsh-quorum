@@ -45,6 +45,15 @@ const fakeRuns = [
 ];
 const calls = [];
 
+/** 浏览器路径：GET / 拿 HttpOnly 会话 + CSRF cookie，后续请求带双提交头。 */
+async function browserSession(url) {
+  const res = await fetch(url);
+  const raw = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [];
+  const jar = raw.map((c) => c.split(';')[0]).join('; ');
+  const csrf = decodeURIComponent((jar.match(/moshuan_csrf=([^;]+)/) ?? [])[1] ?? '');
+  return { headers: { cookie: jar, 'x-moshuan-csrf': csrf } };
+}
+
 const panel = await startPanel({
   port: 0,
   getState: () => ({
@@ -66,18 +75,23 @@ const panel = await startPanel({
 
 console.log(`\n[P] 面板跑在 ${panel.url}`);
 
-await test('GET / 返回页面，token 已注入', async () => {
+await test('GET / 返回页面，下发会话 cookie 并注入引导脚本', async () => {
   const res = await fetch(panel.url);
   const html = await res.text();
   assert.equal(res.status, 200);
   assert.match(html, /控制面板/);
   assert.match(html, /席位人设/);
-  assert.ok(!html.includes('__TOKEN__'));
-  assert.ok(html.includes(panel.token));
+  assert.ok(!html.includes('__TOKEN__'), '页面里不再内嵌令牌');
+  assert.match(html, /moshuan —— 同源会话引导/);
+  const cookies = res.headers.getSetCookie();
+  assert.equal(cookies.length, 2);
+  assert.match(cookies[0], /moshuan_sid=.*HttpOnly/);
+  assert.match(cookies[1], /moshuan_csrf=/);
 });
 
 await test('GET /api/state 带 personas 与 defaultPersonas', async () => {
-  const data = await (await fetch(`${panel.url}api/state`)).json();
+  const res = await fetch(`${panel.url}api/state`, { headers: { 'x-quorum-token': panel.token } });
+  const data = await res.json();
   assert.equal(data.version, '0.4.1-test');
   assert.equal(data.personas.length, 3);
   assert.equal(data.defaultPersonas.length, 3);
@@ -86,16 +100,26 @@ await test('GET /api/state 带 personas 与 defaultPersonas', async () => {
   assert.equal(data.runs.length, 1);
 });
 
-await test('POST 无 token 一律 401（debate/personas/translate）', async () => {
+await test('POST 无会话无令牌一律 403（debate/personas/translate）', async () => {
   for (const path of ['api/debate', 'api/personas', 'api/translate']) {
     const res = await fetch(`${panel.url}${path}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({}),
     });
-    assert.equal(res.status, 401, path);
+    assert.equal(res.status, 403, path);
   }
   assert.equal(calls.length, 0);
+});
+
+await test('浏览器会话：cookie + CSRF 头能通过，缺 CSRF 头被拒', async () => {
+  const session = await browserSession(panel.url);
+  const ok = await fetch(`${panel.url}api/state`, { headers: session.headers });
+  assert.equal(ok.status, 200);
+
+  const noCsrf = await fetch(`${panel.url}api/state`, { headers: { cookie: session.headers.cookie } });
+  assert.equal(noCsrf.status, 403);
+  assert.equal((await noCsrf.json()).code, 'csrf');
 });
 
 await test('POST /api/debate 带 token → 200 且真的跑了辩论', async () => {
@@ -159,8 +183,8 @@ await test('POST /api/translate 缺 runId → 400', async () => {
   assert.equal(res.status, 400);
 });
 
-await test('未知路径 → 404', async () => {
-  const res = await fetch(`${panel.url}api/nope`);
+await test('未知路径 → 404（先过身份闸）', async () => {
+  const res = await fetch(`${panel.url}api/nope`, { headers: { 'x-quorum-token': panel.token } });
   assert.equal(res.status, 404);
 });
 
@@ -174,6 +198,7 @@ console.log('\n[P2] 插件装配（真插件 + 真面板）');
 
 let pluginPanelUrl = null;
 let p2Tools = null;
+let p2Session = null;
 
 await test('quorum_panel start/status/stop 走通，state 带席位', async () => {
   const tools = new Map();
@@ -185,36 +210,31 @@ await test('quorum_panel start/status/stop 走通，state 带席位', async () =
   pluginPanelUrl = started.match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0];
   assert.ok(pluginPanelUrl, `应返回地址：${started}`);
 
-  const state = await (await fetch(`${pluginPanelUrl}api/state`)).json();
+  p2Session = await browserSession(pluginPanelUrl);
+  const state = await (await fetch(`${pluginPanelUrl}api/state`, { headers: p2Session.headers })).json();
   assert.equal(state.version, VERSION);
   assert.equal(state.personas.length, 3);
   assert.match(await tools.get('quorum_panel').execute({ action: 'status' }), /面板运行中/);
 });
 
 await test('面板跑一场 → 过程记录进入 state（capture）', async () => {
-  const token = await (async () => {
-    const html = await (await fetch(pluginPanelUrl)).text();
-    return html.match(/const TOKEN = "([0-9a-f]{32})"/)[1];
-  })();
   const res = await fetch(`${pluginPanelUrl}api/debate`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-quorum-token': token },
+    headers: { 'content-type': 'application/json', ...p2Session.headers },
     body: JSON.stringify({ requirement: '给面板加导出按钮，两周内可交付', maxRounds: 2, scenario: 'converge-r2' }),
   });
   assert.equal(res.status, 200);
-  const state = await (await fetch(`${pluginPanelUrl}api/state`)).json();
+  const state = await (await fetch(`${pluginPanelUrl}api/state`, { headers: p2Session.headers })).json();
   const run = state.runs[0];
   assert.ok(Array.isArray(run.transcript) && run.transcript.length >= 1, '面板必须拿到逐轮过程');
   assert.ok(run.transcript[0].statements[0].text.length > 10, '过程里要有发言原文');
 });
 
 await test('翻译接口：mock 下回退术语表并明确标注', async () => {
-  const html = await (await fetch(pluginPanelUrl)).text();
-  const token = html.match(/const TOKEN = "([0-9a-f]{32})"/)[1];
-  const state = await (await fetch(`${pluginPanelUrl}api/state`)).json();
+  const state = await (await fetch(`${pluginPanelUrl}api/state`, { headers: p2Session.headers })).json();
   const res = await fetch(`${pluginPanelUrl}api/translate`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-quorum-token': token },
+    headers: { 'content-type': 'application/json', ...p2Session.headers },
     body: JSON.stringify({ runId: state.runs[0].runId, target: 'en' }),
   });
   const data = await res.json();
@@ -224,11 +244,9 @@ await test('翻译接口：mock 下回退术语表并明确标注', async () => 
 });
 
 await test('自定义席位后跑一场：过程里出现新席位名', async () => {
-  const html = await (await fetch(pluginPanelUrl)).text();
-  const token = html.match(/const TOKEN = "([0-9a-f]{32})"/)[1];
   const save = await fetch(`${pluginPanelUrl}api/personas`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-quorum-token': token },
+    headers: { 'content-type': 'application/json', ...p2Session.headers },
     body: JSON.stringify({
       personas: [
         { name: '成本管家', title: '成本', stance: '抠预算', mission: '只关心钱和工期，超出两周就反对' },
@@ -241,11 +259,11 @@ await test('自定义席位后跑一场：过程里出现新席位名', async ()
 
   const run = await fetch(`${pluginPanelUrl}api/debate`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-quorum-token': token },
+    headers: { 'content-type': 'application/json', ...p2Session.headers },
     body: JSON.stringify({ requirement: '给面板加导出按钮，两周内可交付', maxRounds: 1, scenario: 'converge-r2' }),
   });
   assert.equal(run.status, 200);
-  const state = await (await fetch(`${pluginPanelUrl}api/state`)).json();
+  const state = await (await fetch(`${pluginPanelUrl}api/state`, { headers: p2Session.headers })).json();
   const names = state.runs[0].transcript.flatMap((r) => r.statements.map((s) => s.name));
   assert.deepEqual(new Set(names), new Set(['成本管家', '安全官', '交付官']));
   assert.equal(state.personas[0].name, '成本管家');

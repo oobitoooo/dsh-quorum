@@ -129,6 +129,20 @@ quorum_panel(action="stop")    → 关闭
   （"这是接手项目，已有包袱要算进成本"）。
 - 面板用 `Host` 白名单（只认 `127.0.0.1:<port>` / `localhost:<port>`）挡 DNS rebinding。
 
+### 本地网关（moshuan）
+
+面板的鉴权不是自己写的一套，是 [moshuan](https://github.com/oobitoooo/moshuan)（墨闩）四道闸的
+Node 移植（`lib/moshuan.mjs`，与 dsh-free-api-router 同一份）：
+
+- **Host 白名单**：只认 `127.0.0.1:<port>` / `localhost:<port>`，挡 DNS rebinding
+- **Origin + Sec-Fetch-Site**：跨站请求一律 403（有些跨站表单不带 `Origin`，Fetch Metadata 更早生效）
+- **HttpOnly 会话 + 双提交 CSRF**：页面 `/` 与 `/logs` 下发 `moshuan_sid`（HttpOnly）与
+  `moshuan_csrf`，并注入引导脚本；XSS 读不到 sid，跨站请求带不上 CSRF 头
+- **令牌通道**：`x-quorum-token` 给脚本和测试用，`Authorization: Bearer` 也认
+- **限流**：`/api/debate` 30 次/分、`/api/logs` 300 次/分
+
+页面里不再内嵌令牌——`/api/state` 这类接口现在也要求会话或令牌，光靠端口猜不进来。
+
 ### 团队预设
 
 面板里有「套用预设」：`default`（产品经理 / 红队 / 架构师）和 `product_squad`（成本管家 / 安全官 / 模拟客户）。

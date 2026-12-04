@@ -28,8 +28,8 @@
     "node": ">=18"
   },
   "scripts": {
-    "check": "node --check lib/panel.js && node --check lib/translate.js && node --check lib/index.js && node --check lib/orchestrator.js && node --check lib/critic.js && node --check lib/weights.js && node --check lib/sandbox.js && node --check lib/report.js && node --check lib/breaker.js && node --check lib/project.js && node --check lib/logstore.js && node --check lib/llm/bridge.js && node --check lib/llm/mock.js && node --check lib/llm/openai-compatible.js",
-    "test": "node test/smoke.mjs && node test/edge.test.mjs && node test/http.test.mjs && node test/panel.test.mjs && node test/adversarial.test.mjs && node test/standalone.test.mjs && node test/history.test.mjs && node test/logs.test.mjs",
+    "check": "node --check lib/panel.js && node --check lib/translate.js && node --check lib/index.js && node --check lib/orchestrator.js && node --check lib/critic.js && node --check lib/weights.js && node --check lib/sandbox.js && node --check lib/report.js && node --check lib/breaker.js && node --check lib/project.js && node --check lib/logstore.js && node --check lib/moshuan.mjs && node --check lib/llm/bridge.js && node --check lib/llm/mock.js && node --check lib/llm/openai-compatible.js",
+    "test": "node test/smoke.mjs && node test/edge.test.mjs && node test/http.test.mjs && node test/panel.test.mjs && node test/adversarial.test.mjs && node test/standalone.test.mjs && node test/history.test.mjs && node test/logs.test.mjs && node test/moshuan.test.mjs",
     "demo": "node bin/quorum.mjs",
     "panel": "node bin/panel.mjs",
     "team": "node scripts/apply-team.mjs"

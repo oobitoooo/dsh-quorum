@@ -157,7 +157,7 @@ await test('面板：/logs 页面可打开，/api/logs 要 token，Host 非本�
     assert.ok(!page.body.includes('__TOKEN__'), 'token 必须被注入');
 
     const denied = await rawGet(panel.port, '/api/logs', { host: `127.0.0.1:${panel.port}` });
-    assert.equal(denied.status, 401);
+    assert.equal(denied.status, 403);
 
     const allowed = await rawGet(panel.port, '/api/logs?limit=5', {
       host: `127.0.0.1:${panel.port}`,

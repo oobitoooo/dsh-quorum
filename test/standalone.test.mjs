@@ -33,7 +33,7 @@ const post = (p, obj) =>
   });
 
 await test('独立面板能起来，state 自带 personas 与 version', async () => {
-  const state = await (await fetch(`${panel.url}api/state`)).json();
+  const state = await (await fetch(`${panel.url}api/state`, { headers: { 'x-quorum-token': token } })).json();
   assert.equal(state.version, 'standalone');
   assert.equal(state.personas.length, 3);
   assert.ok(state.defaultPersonas.length === 3);
@@ -42,7 +42,7 @@ await test('独立面板能起来，state 自带 personas 与 version', async ()
 await test('独立面板能跑辩论，并留下过程记录', async () => {
   const res = await post('api/debate', { requirement: '给独立面板加一个深色切换', maxRounds: 1, scenario: 'converge-r2' });
   assert.equal(res.status, 200);
-  const state = await (await fetch(`${panel.url}api/state`)).json();
+  const state = await (await fetch(`${panel.url}api/state`, { headers: { 'x-quorum-token': token } })).json();
   assert.equal(state.runs.length, 1);
   assert.ok(state.runs[0].transcript.length >= 1);
   assert.ok(state.runs[0].markdown.startsWith('# 内阁评审结论'));
@@ -61,7 +61,7 @@ await test('独立面板保存人设会落盘（与插件共用同一份文件�
 });
 
 await test('独立面板翻译走同一个回退引擎', async () => {
-  const state = await (await fetch(`${panel.url}api/state`)).json();
+  const state = await (await fetch(`${panel.url}api/state`, { headers: { 'x-quorum-token': token } })).json();
   const res = await post('api/translate', { runId: state.runs[0].runId, target: 'en' });
   const data = await res.json();
   assert.equal(res.status, 200);

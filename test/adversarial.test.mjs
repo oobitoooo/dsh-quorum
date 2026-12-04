@@ -163,16 +163,24 @@ console.log('\n[A3] 人设落盘与容错');
 const homeA = path.join(os.tmpdir(), `quorum-home-${Date.now()}-a`);
 process.env.DSH_HOME = homeA;
 
+/** 浏览器路径：GET / 拿 HttpOnly 会话 + CSRF cookie，后续请求带上。 */
+async function browserSession(url) {
+  const res = await fetch(url);
+  const raw = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [];
+  const jar = raw.map((c) => c.split(';')[0]).join('; ');
+  const csrf = decodeURIComponent((jar.match(/moshuan_csrf=([^;]+)/) ?? [])[1] ?? '');
+  return { cookie: jar, 'x-moshuan-csrf': csrf };
+}
+
 await test('保存人设 → 落盘到 $DSH_HOME/quorum/personas.json', async () => {
   const tools = new Map();
   apply({ tools: { register: (t) => tools.set(t.name, t) }, logger: { info() {}, warn() {} } }, { provider: 'mock' });
   const out = await tools.get('quorum_panel').execute({ action: 'start', port: 0 });
   const url = out.match(/http:\/\/127\.0\.0\.1:\d+\//)[0];
-  const html = await (await fetch(url)).text();
-  const t = html.match(/const TOKEN = "([0-9a-f]{32})"/)[1];
+  const session = await browserSession(url);
   const res = await fetch(`${url}api/personas`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-quorum-token': t },
+    headers: { 'content-type': 'application/json', ...session },
     body: JSON.stringify({ personas: [{ name: '成本管家', mission: '只关心钱' }] }),
   });
   assert.equal(res.status, 200);
@@ -189,10 +197,11 @@ await test('重启后沿用落盘人设', () => {
   return tools.get('quorum_panel').execute({ action: 'start', port: 0 }).then(async (out) => {
     const url = out.match(/http:\/\/127\.0\.0\.1:\d+\//)[0];
     // 同一个端口刚被上一个面板关掉，undici 的连接池可能还握着已断的 keep-alive socket → 重试一次
+    const session = await browserSession(url);
     let state;
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        state = await (await fetch(`${url}api/state`)).json();
+        state = await (await fetch(`${url}api/state`, { headers: session })).json();
         break;
       } catch {
         await new Promise((r) => setTimeout(r, 120));
