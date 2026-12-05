@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
-import { detectProject, projectLabel, resetProjectCache } from '../lib/project.js';
+import { detectProject, projectLabel, resetProjectCache, workspaceFromSession } from '../lib/project.js';
 import { appendEvent, readEvents, clearLog, logFile, listProjects, levelFor } from '../lib/logstore.js';
 import { runQuorum } from '../lib/orchestrator.js';
 import { createMockProvider } from '../lib/llm/mock.js';
@@ -172,6 +172,33 @@ await test('面板：/logs 页面可打开，/api/logs 要 token，Host 非本�
     assert.equal(rebinding.status, 403);
   } finally {
     await panel.close();
+  }
+});
+
+await test('会话目录反查工作区：DSH 的 slug 能回溯成真实路径', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'quorum-ws-'));
+  const slug = `--${base.replace(/[\\/:]/g, '-')}--`;
+  fs.mkdirSync(path.join(home, 'sessions', slug, 'session-smoke'), { recursive: true });
+  const prev = process.env.DSH_SESSION_ID;
+  process.env.DSH_SESSION_ID = 'session-smoke';
+  try {
+    assert.equal(workspaceFromSession(), base);
+  } finally {
+    if (prev === undefined) delete process.env.DSH_SESSION_ID;
+    else process.env.DSH_SESSION_ID = prev;
+  }
+});
+
+await test('没有会话 ID 或目录不存在：返回空串，不抛错', () => {
+  const prev = process.env.DSH_SESSION_ID;
+  delete process.env.DSH_SESSION_ID;
+  try {
+    assert.equal(workspaceFromSession(), '');
+    process.env.DSH_SESSION_ID = 'session-nope';
+    assert.equal(workspaceFromSession(), '');
+  } finally {
+    if (prev === undefined) delete process.env.DSH_SESSION_ID;
+    else process.env.DSH_SESSION_ID = prev;
   }
 });
 
