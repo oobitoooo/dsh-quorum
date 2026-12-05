@@ -202,6 +202,22 @@ await test('没有会话 ID 或目录不存在：返回空串，不抛错', () =
   }
 });
 
+await test('没有 DSH_SESSION_ID 时退到最近写过的会话', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'quorum-ws2-'));
+  const slug = `--${base.replace(/[\\/:]/g, '-')}--`;
+  const sidDir = path.join(home, 'sessions', slug, 'session-latest');
+  fs.mkdirSync(sidDir, { recursive: true });
+  fs.writeFileSync(path.join(sidDir, 'session.v4.jsonl.zstd'), 'x', 'utf8');
+  const prev = process.env.DSH_SESSION_ID;
+  delete process.env.DSH_SESSION_ID;
+  try {
+    assert.equal(workspaceFromSession(), base);
+  } finally {
+    if (prev === undefined) delete process.env.DSH_SESSION_ID;
+    else process.env.DSH_SESSION_ID = prev;
+  }
+});
+
 console.log(`\n结果：${passed} 通过，${failures.length} 失败`);
 if (failures.length > 0) {
   for (const f of failures) console.error(`\n--- ${f.name} ---\n${f.error?.stack ?? f.error}`);
